@@ -2,6 +2,8 @@
 
 Community mods and Bulgarian localization for **Graveyard Keeper 2**.
 
+Looking for mods and Bulgarian localization for the original **Graveyard Keeper**? See [GraveyardKeeper-Mods](https://github.com/AcTePuKc/GraveyardKeeper-Mods).
+
 ## Mods
 
 ### Date Time and Counter
