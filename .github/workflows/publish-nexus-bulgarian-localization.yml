@@ -47,8 +47,8 @@ jobs:
             throw "NEXUS_API_KEY or NEXUS_MOD_ID_BULGARIAN_LOC is not configured."
           }
           $description = @'
-          Initial release of the Bulgarian language pack for Graveyard Keeper 2.
-          See the included README.md for installation instructions.
+          Updated Bulgarian language pack for Graveyard Keeper 2.
+          See the GitHub release notes and project README for details.
           '@.Trim()
           "version=$($Matches.version)" >> $env:GITHUB_OUTPUT
           "display_name=Bulgarian Localization $($Matches.version)" >> $env:GITHUB_OUTPUT
@@ -56,25 +56,35 @@ jobs:
           $description >> $env:GITHUB_OUTPUT
           "NEXUS_DESCRIPTION_EOF" >> $env:GITHUB_OUTPUT
 
-      - name: Build release archive
+      - name: Download and verify exact release archive
         id: archive
         shell: pwsh
         env:
           VERSION: ${{ steps.release.outputs.version }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           $archiveDir = Join-Path $PWD "release-archive"
           New-Item -ItemType Directory -Force -Path $archiveDir | Out-Null
-          $archive = Join-Path $archiveDir "GraveyardKeeper2-BulgarianLocalization-$env:VERSION.zip"
-          Compress-Archive -Path "mods/bulgarian-localization/Languages" -DestinationPath $archive -Force
+          $name = "GraveyardKeeper2-BulgarianLocalization-$env:VERSION.zip"
+          gh release download $env:RELEASE_TAG --repo $env:REPOSITORY --pattern $name --dir $archiveDir
+          if ($LASTEXITCODE -ne 0) { throw "Release asset download failed." }
+          $archive = Join-Path $archiveDir $name
           $extract = Join-Path $PWD "release-archive-check"
           Expand-Archive -LiteralPath $archive -DestinationPath $extract
-          foreach ($path in @(
+          $paths = @(
             "Languages/bg/language.json",
             "Languages/bg/strings.csv",
             "Languages/bg/GK2_Original_Pixel_Bulgarian.ttf"
-          )) {
-            if (-not (Test-Path -LiteralPath (Join-Path $extract ($path -replace '/', '\')) -PathType Leaf)) {
-              throw "Release archive is missing required file: $path"
+          )
+          $actual = @(Get-ChildItem -LiteralPath $extract -Recurse -File)
+          if ($actual.Count -ne $paths.Count) { throw "Unexpected archive contents." }
+          foreach ($path in $paths) {
+            $file = Join-Path $extract $path
+            $source = Join-Path (Join-Path $PWD "mods/bulgarian-localization") $path
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf) -or
+                (Get-FileHash -LiteralPath $file).Hash -ne (Get-FileHash -LiteralPath $source).Hash) {
+              throw "Invalid or altered release file: $path"
             }
           }
           "asset_path=$archive" >> $env:GITHUB_OUTPUT
@@ -88,7 +98,15 @@ jobs:
           $headers = @{ apikey = $env:NEXUS_API_KEY; "User-Agent" = "AcTePuKc/GraveyardKeeper2-Mods Bulgarian Localization workflow" }
           $uri = "https://api.nexusmods.com/v3/games/graveyardkeeper2/mods/$($env:NEXUS_MOD_ID)"
           $page = Invoke-RestMethod -Uri $uri -Headers $headers
-          if (-not $page.data.id) { throw "Nexus mod page did not return its API ID." }
+          if ($env:NEXUS_MOD_ID -ne "270" -or -not $page.data.id -or $page.data.name -ne "Bulgarian Localization") {
+            throw "Nexus destination mismatch. Expected Graveyard Keeper 2 Bulgarian Localization (270)."
+          }
+          if ([string]::IsNullOrWhiteSpace($env:NEXUS_FILE_ID)) { throw "Existing localization file-group ID is required for updates." }
+          $files = Invoke-RestMethod -Uri "https://api.nexusmods.com/v3/mods/$($page.data.id)/files" -Headers $headers
+          $group = @($files.data.mod_files | Where-Object { [string]$_.id -eq $env:NEXUS_FILE_ID })
+          if ($group.Count -ne 1 -or $group[0].name -notmatch '^Bulgarian Localization( \d+\.\d+\.\d+)?$') {
+            throw "Nexus localization file-group mismatch."
+          }
 
       - name: Bootstrap first Nexus file
         if: ${{ env.NEXUS_FILE_ID == '' }}
